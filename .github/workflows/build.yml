@@ -20,32 +20,60 @@ jobs:
       - name: Find and extract ZIP
         run: |
           mkdir -p extracted
-          find . -maxdepth 2 -type f -iname "*.zip" -print
           ZIP=$(find . -maxdepth 2 -type f -iname "*.zip" | head -n 1)
+
           if [ -z "$ZIP" ]; then
             echo "No source ZIP found"
             exit 1
           fi
+
           unzip -o "$ZIP" -d extracted
 
-      - name: Locate Maven project
+      - name: Locate root Maven project
         run: |
-          find extracted -name pom.xml -print
-          POM=$(find extracted -name pom.xml | head -n 1)
+          echo "Searching for root Maven project..."
+
+          POM=$(grep -rl '<modules>' extracted --include="pom.xml" | head -n 1)
+
           if [ -z "$POM" ]; then
-            echo "No pom.xml found in ZIP"
+            echo "Root Maven pom.xml with modules was not found"
+            find extracted -name pom.xml -print
             exit 1
           fi
+
+          echo "Found root POM: $POM"
           echo "PROJECT_DIR=$(dirname "$POM")" >> "$GITHUB_ENV"
 
-      - name: Build with Maven
+      - name: Build all Maven modules
         run: |
           cd "$PROJECT_DIR"
           mvn -U clean package -DskipTests
 
-      - name: Upload JAR
+      - name: Find actual Velocity plugin JAR
+        run: |
+          mkdir -p build-output
+          FOUND=0
+
+          while IFS= read -r JAR; do
+            if jar tf "$JAR" | grep -qx "velocity-plugin.json"; then
+              echo "Found valid Velocity plugin: $JAR"
+              cp "$JAR" build-output/LibreLogin.jar
+              FOUND=1
+              break
+            fi
+          done < <(find "$PROJECT_DIR" -type f -name "*.jar")
+
+          if [ "$FOUND" -ne 1 ]; then
+            echo "ERROR: No JAR containing velocity-plugin.json was found."
+            find "$PROJECT_DIR" -type f -name "*.jar" -print
+            exit 1
+          fi
+
+          echo "Plugin JAR successfully prepared."
+
+      - name: Upload Velocity plugin
         uses: actions/upload-artifact@v4
         with:
-          name: RoyalCraft-LibreLogin-JAR
-          path: extracted/**/target/*.jar
+          name: RoyalCraft-LibreLogin-Plugin
+          path: build-output/LibreLogin.jar
           if-no-files-found: error
